@@ -135,7 +135,7 @@ npm run dev
 
 ---
 
-## Demo Accounts & Presentation Walkthrough
+<!-- ## Demo Accounts & Presentation Walkthrough
 All seeded demo accounts use password: **`Password@123`** (for local development/demo only).
 
 | Role | Email | Password | Capabilities to Demonstrate |
@@ -144,7 +144,7 @@ All seeded demo accounts use password: **`Password@123`** (for local development
 | **Recruiter** | `recruiter@smartportal.com` | `Password@123` | Create/edit jobs, execute Weighted Applicant Ranking on *Full-Stack Web Developer Intern*, view score breakdowns, shortlist/schedule interviews |
 | **Admin** | `admin@smartportal.com` | `Password@123` | Moderate pending jobs (*Junior Kubernetes Engineer*), verify companies, manage users/skills/categories, inspect audit logs & analytics |
 
----
+--- -->
 
 ## Algorithm Overview
 1. **Content-Based Job Recommendation (`backend/src/algorithms/jobRecommendation/`)**:

@@ -27,9 +27,7 @@ describe('Frontend Authentication & Form Validation Tests', () => {
     );
 
     expect(screen.getByText(/Sign in to SmartPortal/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Student' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Recruiter' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Admin' })).toBeInTheDocument();
+    expect(screen.queryByText(/Demo credentials/i)).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /Sign In/i }));
     expect(await screen.findByText(/Email is required/i)).toBeInTheDocument();

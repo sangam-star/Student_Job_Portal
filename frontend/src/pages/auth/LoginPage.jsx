@@ -16,7 +16,6 @@ export function LoginPage() {
   const {
     register,
     handleSubmit,
-    setValue,
     formState: { errors, isSubmitting },
   } = useForm();
 
@@ -38,11 +37,6 @@ export function LoginPage() {
     } catch (err) {
       setServerError(err.message);
     }
-  };
-
-  const fillDemo = (email) => {
-    setValue('email', email);
-    setValue('password', 'Password@123');
   };
 
   return (
@@ -106,36 +100,6 @@ export function LoginPage() {
               {isSubmitting ? 'Signing in...' : 'Sign In'}
             </button>
           </form>
-
-          {/* Local Demo Account Quick Fill */}
-          <div className="mt-6 pt-5 border-t border-slate-100">
-            <p className="text-xs font-semibold uppercase tracking-wider text-slate-400 text-center mb-2.5">
-              Demo Credentials (Password@123)
-            </p>
-            <div className="grid grid-cols-3 gap-2">
-              <button
-                type="button"
-                onClick={() => fillDemo('student@smartportal.com')}
-                className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs font-semibold text-slate-700 hover:bg-blue-50 hover:border-blue-200 transition"
-              >
-                Student
-              </button>
-              <button
-                type="button"
-                onClick={() => fillDemo('recruiter@smartportal.com')}
-                className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs font-semibold text-slate-700 hover:bg-blue-50 hover:border-blue-200 transition"
-              >
-                Recruiter
-              </button>
-              <button
-                type="button"
-                onClick={() => fillDemo('admin@smartportal.com')}
-                className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs font-semibold text-slate-700 hover:bg-blue-50 hover:border-blue-200 transition"
-              >
-                Admin
-              </button>
-            </div>
-          </div>
 
           <p className="mt-6 text-center text-sm text-slate-600">
             New to SmartPortal?{' '}
