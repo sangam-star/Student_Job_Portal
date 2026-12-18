@@ -38,6 +38,7 @@ function errorHandler(err, req, res, next) {
     statusCode,
     message,
     errors: err.errors || null,
+    code: err.code || null,
   });
 }
 

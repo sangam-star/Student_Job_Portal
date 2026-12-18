@@ -87,7 +87,7 @@ async function reportContent(req, res, next) {
 
 async function listRecommendations(req, res, next) {
   try {
-    const includeApplied = req.query.includeApplied === 'true';
+    const includeApplied = req.query.includeApplied === true || req.query.includeApplied === 'true';
     const data = await jobsService.getRecommendations(req.user.id, includeApplied);
     return sendSuccess(res, { message: 'Personalized job recommendations retrieved', data });
   } catch (err) {

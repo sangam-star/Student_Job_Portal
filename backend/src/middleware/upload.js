@@ -75,9 +75,54 @@ const uploadProfilePicture = multer({
   },
 });
 
+const MAGIC_BYTES = {
+  pdf: [
+    { offset: 0, bytes: Buffer.from('%PDF-') },
+  ],
+  image: [
+    { offset: 0, bytes: Buffer.from([0xff, 0xd8, 0xff]) },
+    { offset: 0, bytes: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) },
+    { offset: 0, bytes: Buffer.from('RIFF'), extra: { offset: 8, bytes: Buffer.from('WEBP') } },
+  ],
+};
+
+function removeUploadedFile(file) {
+  if (file?.path && fs.existsSync(file.path)) {
+    fs.unlinkSync(file.path);
+  }
+}
+
+function validateMagicBytes(field, kind) {
+  const signatures = MAGIC_BYTES[kind];
+  return (req, res, next) => {
+    const file = req.file;
+    if (!file) return next(new AppError('No file provided.', 400));
+
+    let header;
+    try {
+      header = fs.readFileSync(file.path);
+    } catch (err) {
+      return next(err);
+    }
+
+    const isValid = signatures.some((signature) => {
+      const matches = header.subarray(signature.offset, signature.offset + signature.bytes.length).equals(signature.bytes);
+      if (!matches || !signature.extra) return matches;
+      return header.subarray(signature.extra.offset, signature.extra.offset + signature.extra.bytes.length).equals(signature.extra.bytes);
+    });
+
+    if (!isValid) {
+      removeUploadedFile(file);
+      return next(new AppError('File contents do not match the selected file type.', 400));
+    }
+    next();
+  };
+}
+
 module.exports = {
   uploadResume,
   uploadProfilePicture,
+  validateMagicBytes,
   RESUMES_DIR,
   PROFILES_DIR,
 };

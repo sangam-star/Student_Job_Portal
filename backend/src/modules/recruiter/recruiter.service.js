@@ -404,6 +404,31 @@ async function updateApplicationStatus(userId, applicationId, { status, remarks 
   if (app.status === 'withdrawn') {
     throw new AppError('Cannot update an application that was withdrawn by the student.', 400);
   }
+  if (status === app.status) {
+    throw new AppError(`Application is already ${status}.`, 409);
+  }
+
+  const allowedTransitions = {
+    submitted: ['under_review', 'shortlisted', 'rejected'],
+    under_review: ['shortlisted', 'rejected'],
+    shortlisted: ['interview_scheduled', 'selected', 'rejected'],
+    interview_scheduled: ['selected', 'rejected'],
+    selected: [],
+    rejected: [],
+  };
+  if (!allowedTransitions[app.status]?.includes(status)) {
+    throw new AppError(`Cannot change application status from ${app.status} to ${status}.`, 409);
+  }
+
+  if (status === 'interview_scheduled') {
+    const interviews = await db.query(
+      `SELECT id FROM interviews WHERE application_id = ? AND status = 'scheduled' LIMIT 1`,
+      [applicationId]
+    );
+    if (!interviews.length) {
+      throw new AppError('Schedule an interview before setting this status.', 409);
+    }
+  }
 
   await db.withTransaction(async (conn) => {
     await conn.execute(
@@ -450,6 +475,30 @@ async function scheduleInterview(userId, applicationId, payload) {
   );
   if (!rows.length) throw new AppError('Application not found or access denied.', 404);
   const app = rows[0];
+
+  if (app.status !== 'shortlisted') {
+    throw new AppError('Move the application to shortlisted before scheduling an interview.', 409);
+  }
+  const scheduledTime = new Date(payload.scheduled_at).getTime();
+  if (!Number.isFinite(scheduledTime) || scheduledTime <= Date.now()) {
+    throw new AppError('Interview time must be in the future.', 422);
+  }
+
+  const existingInterviews = await db.query(
+    `SELECT scheduled_at, duration_minutes FROM interviews
+     WHERE application_id = ? AND status = 'scheduled'`,
+    [applicationId]
+  );
+  const durationMs = (Number(payload.duration_minutes) || 30) * 60 * 1000;
+  const proposedEnd = scheduledTime + durationMs;
+  const overlaps = existingInterviews.some((item) => {
+    const start = new Date(item.scheduled_at).getTime();
+    const end = start + (Number(item.duration_minutes) || 30) * 60 * 1000;
+    return start < proposedEnd && scheduledTime < end;
+  });
+  if (overlaps) {
+    throw new AppError('An interview is already scheduled during this time.', 409);
+  }
 
   const interviewId = await db.withTransaction(async (conn) => {
     const scheduledFormatted = new Date(payload.scheduled_at).toISOString().slice(0, 19).replace('T', ' ');

@@ -13,7 +13,10 @@ async function getPublicLandingData() {
       SELECT
         (SELECT COUNT(*) FROM users WHERE role = 'student' AND status = 'active') AS totalStudents,
         (SELECT COUNT(*) FROM companies WHERE is_verified = 1) AS totalCompanies,
-        (SELECT COUNT(*) FROM jobs WHERE status = 'published' AND application_deadline >= CURDATE()) AS activeJobs,
+        (SELECT COUNT(*) FROM jobs j
+           JOIN recruiter_profiles rp ON rp.id = j.recruiter_id
+           JOIN users u ON u.id = rp.user_id
+          WHERE j.status = 'published' AND j.application_deadline >= CURDATE() AND u.status = 'active') AS activeJobs,
         (SELECT COUNT(*) FROM applications) AS totalApplications
     `),
     db.query(`
@@ -22,10 +25,12 @@ async function getPublicLandingData() {
              c.name AS company_name, c.logo_path AS company_logo, c.is_verified AS company_verified,
              jc.name AS category_name
       FROM jobs j
-      JOIN companies c ON c.id = j.company_id
-      JOIN job_categories jc ON jc.id = j.category_id
-      WHERE j.status = 'published' AND j.application_deadline >= CURDATE()
-      ORDER BY j.views_count DESC, j.created_at DESC
+       JOIN companies c ON c.id = j.company_id
+       JOIN job_categories jc ON jc.id = j.category_id
+       JOIN recruiter_profiles rp ON rp.id = j.recruiter_id
+       JOIN users u ON u.id = rp.user_id
+       WHERE j.status = 'published' AND j.application_deadline >= CURDATE() AND u.status = 'active'
+       ORDER BY j.views_count DESC, j.created_at DESC
       LIMIT 6
     `),
     db.query(`
@@ -33,7 +38,9 @@ async function getPublicLandingData() {
              COUNT(j.id) AS active_jobs_count
       FROM job_categories jc
       LEFT JOIN jobs j ON j.category_id = jc.id AND j.status = 'published' AND j.application_deadline >= CURDATE()
-      WHERE jc.is_active = 1
+      LEFT JOIN recruiter_profiles rp ON rp.id = j.recruiter_id
+      LEFT JOIN users u ON u.id = rp.user_id AND u.status = 'active'
+      WHERE jc.is_active = 1 AND (j.id IS NULL OR u.id IS NOT NULL)
       GROUP BY jc.id
       ORDER BY active_jobs_count DESC, jc.name ASC
     `),
@@ -87,7 +94,7 @@ async function searchJobs(queryParams, user = null) {
     limit = 12,
   } = queryParams;
 
-  const conditions = ["j.status = 'published'", 'j.application_deadline >= CURDATE()'];
+  const conditions = ["j.status = 'published'", 'j.application_deadline >= CURDATE()', "u.status = 'active'"];
   const params = [];
 
   if (q && q.trim()) {
@@ -134,7 +141,11 @@ async function searchJobs(queryParams, user = null) {
   const offset = (pageNum - 1) * pageSize;
 
   const countRows = await db.query(
-    `SELECT COUNT(*) AS total FROM jobs j JOIN companies c ON c.id = j.company_id ${whereSql}`,
+    `SELECT COUNT(*) AS total FROM jobs j
+       JOIN companies c ON c.id = j.company_id
+       JOIN recruiter_profiles rp ON rp.id = j.recruiter_id
+       JOIN users u ON u.id = rp.user_id
+       ${whereSql}`,
     params
   );
   const total = Number(countRows[0]?.total || 0);
@@ -143,10 +154,12 @@ async function searchJobs(queryParams, user = null) {
     `SELECT j.*, c.name AS company_name, c.logo_path AS company_logo, c.is_verified AS company_verified,
             jc.name AS category_name
      FROM jobs j
-     JOIN companies c ON c.id = j.company_id
-     JOIN job_categories jc ON jc.id = j.category_id
-     ${whereSql}
-     ${orderSql}
+      JOIN companies c ON c.id = j.company_id
+      JOIN job_categories jc ON jc.id = j.category_id
+      JOIN recruiter_profiles rp ON rp.id = j.recruiter_id
+      JOIN users u ON u.id = rp.user_id
+      ${whereSql}
+      ${orderSql}
      LIMIT ? OFFSET ?`,
     [...params, pageSize, offset]
   );
@@ -209,7 +222,8 @@ async function getJobDetail(jobId, user = null) {
     `SELECT j.*, c.name AS company_name, c.industry AS company_industry, c.website AS company_website,
             c.size_range AS company_size, c.headquarters AS company_headquarters, c.description AS company_description,
             c.logo_path AS company_logo, c.is_verified AS company_verified,
-            jc.name AS category_name, u.full_name AS recruiter_name
+             jc.name AS category_name, u.full_name AS recruiter_name, u.status AS recruiter_status,
+             rp.user_id AS recruiter_user_id
      FROM jobs j
      JOIN companies c ON c.id = j.company_id
      JOIN job_categories jc ON jc.id = j.category_id
@@ -224,9 +238,8 @@ async function getJobDetail(jobId, user = null) {
   }
   const job = rows[0];
 
-  // Non-owners/non-admins can only view published jobs
-  const isPrivileged = user && (user.role === 'admin' || user.role === 'recruiter');
-  if (job.status !== 'published' && !isPrivileged) {
+  const isPrivileged = user && (user.role === 'admin' || (user.role === 'recruiter' && user.id === job.recruiter_user_id));
+  if (!isPrivileged && (job.status !== 'published' || job.recruiter_status !== 'active')) {
     throw new AppError('This job listing is not currently available.', 404);
   }
 
@@ -281,10 +294,12 @@ async function applyToJob(userId, jobId, { resume_id = null, cover_letter = '' }
   if (!spRows.length) throw new AppError('Student profile not found.', 404);
   const studentId = spRows[0].id;
 
+  // FIX: also select the recruiter's user id (rp.user_id) so the recruiter notification has a recipient.
   const jobRows = await db.query(
-    `SELECT j.*, rp.user_id AS recruiter_user_id, c.name AS company_name
+    `SELECT j.*, u.status AS recruiter_status, rp.user_id AS recruiter_user_id, c.name AS company_name
      FROM jobs j
      JOIN recruiter_profiles rp ON rp.id = j.recruiter_id
+     JOIN users u ON u.id = rp.user_id
      JOIN companies c ON c.id = j.company_id
      WHERE j.id = ? LIMIT 1`,
     [jobId]
@@ -292,7 +307,7 @@ async function applyToJob(userId, jobId, { resume_id = null, cover_letter = '' }
   if (!jobRows.length) throw new AppError('Job listing not found.', 404);
   const job = jobRows[0];
 
-  if (job.status !== 'published') {
+  if (job.status !== 'published' || job.recruiter_status !== 'active') {
     throw new AppError('This job is no longer accepting applications.', 400);
   }
 

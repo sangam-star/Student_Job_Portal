@@ -2,11 +2,21 @@ const db = require('../../config/db');
 const { AppError } = require('../../utils/apiResponse');
 
 async function createNotification({ userId, type, title, message, link = null, metadata = null }, connection = null) {
+  // Safety: no recipient means nothing to notify. Skip instead of crashing the whole transaction.
+  if (!userId) return;
+
   const executor = connection || db.pool;
   await executor.execute(
     `INSERT INTO notifications (user_id, type, title, message, link, metadata_json)
      VALUES (?, ?, ?, ?, ?, ?)`,
-    [userId, type, title, message, link, metadata ? JSON.stringify(metadata) : null]
+    [
+      userId,
+      type ?? null,
+      title ?? null,
+      message ?? null,
+      link ?? null,
+      metadata ? JSON.stringify(metadata) : null,
+    ]
   );
 }
 

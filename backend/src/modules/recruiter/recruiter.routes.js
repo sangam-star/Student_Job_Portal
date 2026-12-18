@@ -20,16 +20,16 @@ router.put('/company', validate(companyProfileSchema), controller.updateCompany)
 
 router.post('/jobs', validate(jobSchema), controller.createJob);
 router.get('/jobs', controller.listJobs);
-router.get('/jobs/:id', controller.getJob);
-router.put('/jobs/:id', validate(jobSchema), controller.updateJob);
+router.get('/jobs/:id', validate(validate.idParamSchema, 'params'), controller.getJob);
+router.put('/jobs/:id', validate(validate.idParamSchema, 'params'), validate(jobSchema), controller.updateJob);
 
-router.get('/jobs/:id/applicants', controller.getApplicants);
-router.get('/jobs/:id/rankings', controller.getRankings);
-router.post('/jobs/:id/rankings/recalculate', controller.recalculateRankings);
+router.get('/jobs/:id/applicants', validate(validate.idParamSchema, 'params'), controller.getApplicants);
+router.get('/jobs/:id/rankings', validate(validate.idParamSchema, 'params'), controller.getRankings);
+router.post('/jobs/:id/rankings/recalculate', validate(validate.idParamSchema, 'params'), controller.recalculateRankings);
 
-router.get('/applications/:id', controller.getApplicantDetail);
-router.put('/applications/:id/status', validate(updateApplicationStatusSchema), controller.updateApplicationStatus);
-router.post('/applications/:id/interviews', validate(scheduleInterviewSchema), controller.scheduleInterview);
+router.get('/applications/:id', validate(validate.idParamSchema, 'params'), controller.getApplicantDetail);
+router.put('/applications/:id/status', validate(validate.idParamSchema, 'params'), validate(updateApplicationStatusSchema), controller.updateApplicationStatus);
+router.post('/applications/:id/interviews', validate(validate.idParamSchema, 'params'), validate(scheduleInterviewSchema), controller.scheduleInterview);
 
 router.get('/interviews', controller.listInterviews);
 

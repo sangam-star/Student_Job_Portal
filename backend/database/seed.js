@@ -401,6 +401,9 @@ const JOBS_SEED = [
 
 async function seedDatabase() {
   console.log('Seeding Smart Student Job Portal database...');
+  if (!env.demoPassword) {
+    throw new Error('DEMO_USER_PASSWORD must be set in backend/.env before seeding.');
+  }
   const passwordHash = await bcrypt.hash(env.demoPassword, 10);
 
   // Clear existing data cleanly

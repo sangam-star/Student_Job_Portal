@@ -1,4 +1,4 @@
-const db = require('../../config/db');
+﻿const db = require('../../config/db');
 const { AppError } = require('../../utils/apiResponse');
 const { uniqueSlug } = require('../../utils/slugify');
 const { logAudit } = require('../../utils/auditLogger');
@@ -13,7 +13,7 @@ async function getAdminDashboard() {
           (SELECT COUNT(*) FROM users WHERE role = 'student') AS totalStudents,
           (SELECT COUNT(*) FROM users WHERE role = 'recruiter') AS totalRecruiters,
           (SELECT COUNT(*) FROM jobs) AS totalJobs,
-          (SELECT COUNT(*) FROM jobs WHERE status = 'published' AND application_deadline >= CURDATE()) AS activeJobs,
+          (SELECT COUNT(*) FROM jobs j JOIN users u ON u.id = (SELECT rp.user_id FROM recruiter_profiles rp WHERE rp.id = j.recruiter_id LIMIT 1) WHERE j.status = 'published' AND j.application_deadline >= CURDATE() AND u.status = 'active') AS activeJobs,
           (SELECT COUNT(*) FROM applications WHERE status != 'withdrawn') AS totalApplications,
           (SELECT COUNT(*) FROM jobs WHERE status = 'pending_approval') AS pendingJobApprovals,
           (SELECT COUNT(*) FROM companies WHERE verification_status = 'pending') AS pendingCompanyVerifications,
@@ -147,29 +147,80 @@ async function listUsers({ role, status, q = '', page = 1, limit = 15 }) {
   };
 }
 
-async function updateUserStatus(adminId, targetUserId, status, ipAddress) {
-  if (adminId === targetUserId && status === 'suspended') {
-    throw new AppError('You cannot suspend your own administrator account.', 400);
+async function updateUserStatus(adminId, targetUserId, status, ipAddress, reason = null) {
+  if (adminId === targetUserId && status !== 'active') {
+    throw new AppError('You cannot suspend or deactivate your own administrator account.', 400, null, 'SELF_STATUS_CHANGE_FORBIDDEN');
   }
-  const rows = await db.query('SELECT id, role, full_name FROM users WHERE id = ? LIMIT 1', [targetUserId]);
-  if (!rows.length) throw new AppError('User not found.', 404);
 
-  await db.query('UPDATE users SET status = ? WHERE id = ?', [status, targetUserId]);
+  const result = await db.withTransaction(async (conn) => {
+    const [rows] = await conn.execute('SELECT id, role, full_name, status FROM users WHERE id = ? LIMIT 1 FOR UPDATE', [targetUserId]);
+    if (!rows.length) throw new AppError('User not found.', 404, null, 'USER_NOT_FOUND');
+    const target = rows[0];
+    if (target.role === 'admin' && status !== 'active') {
+      throw new AppError('Administrator accounts cannot be suspended from this action.', 403, null, 'ADMIN_STATUS_FORBIDDEN');
+    }
+
+    await conn.execute(
+      `UPDATE users
+       SET status = ?,
+           token_version = CASE WHEN ? IN ('suspended','pending') THEN token_version + 1 ELSE token_version END,
+           last_activity_at = CASE WHEN ? IN ('suspended','pending') THEN NULL ELSE last_activity_at END
+       WHERE id = ?`,
+      [status, status, status, targetUserId]
+    );
+
+    if (target.role === 'recruiter' && status === 'suspended') {
+      const [recruiters] = await conn.execute('SELECT id FROM recruiter_profiles WHERE user_id = ? LIMIT 1', [targetUserId]);
+      if (recruiters.length) {
+        await conn.execute(
+          `UPDATE jobs
+           SET status = 'closed', admin_remarks = CONCAT(COALESCE(admin_remarks,''), CASE WHEN admin_remarks IS NULL OR admin_remarks = '' THEN '' ELSE ' ' END, '[System] Closed because recruiter account was suspended.')
+           WHERE recruiter_id = ? AND status IN ('published','pending_approval')`,
+          [recruiters[0].id]
+        );
+      }
+    }
+
+    return target;
+  });
+
+  await notificationService.createNotification({
+    userId: targetUserId,
+    type: 'account_status',
+    title: status === 'active' ? 'Account Reactivated' : 'Account Status Updated',
+    message: status === 'active'
+      ? 'Your account has been reactivated by an administrator.'
+      : `Your account status is now "${status}".${reason ? ` Reason: ${reason}` : ''} Please contact support if you believe this is a mistake.`,
+    link: '/settings',
+  }).catch(() => {});
+
   await logAudit({
     userId: adminId,
     action: 'ADMIN_UPDATE_USER_STATUS',
     entityType: 'user',
     entityId: targetUserId,
-    details: { status },
+    details: { status, previousStatus: result.status, reason: reason || null },
     ipAddress,
   });
+
+  if (result.role === 'recruiter' && status === 'suspended') {
+    await invalidateAllRecommendations();
+  }
 
   return db.query('SELECT id, full_name, email, role, status FROM users WHERE id = ?', [targetUserId]).then((r) => r[0]);
 }
 
 async function verifyRecruiter(adminId, recruiterUserId, { is_verified, verification_notes }, ipAddress) {
-  const rows = await db.query('SELECT id, company_id FROM recruiter_profiles WHERE user_id = ? LIMIT 1', [recruiterUserId]);
-  if (!rows.length) throw new AppError('Recruiter profile not found.', 404);
+  const rows = await db.query(
+    `SELECT rp.id, rp.company_id, rp.user_id, u.status AS user_status
+     FROM recruiter_profiles rp JOIN users u ON u.id = rp.user_id
+     WHERE rp.user_id = ? LIMIT 1`,
+    [recruiterUserId]
+  );
+  if (!rows.length) throw new AppError('Recruiter profile not found.', 404, null, 'RECRUITER_NOT_FOUND');
+  if (rows[0].user_status === 'suspended') {
+    throw new AppError('Cannot verify a suspended recruiter account.', 400, null, 'RECRUITER_SUSPENDED');
+  }
 
   await db.query(
     'UPDATE recruiter_profiles SET is_verified = ?, verification_notes = ? WHERE user_id = ?',
@@ -182,7 +233,7 @@ async function verifyRecruiter(adminId, recruiterUserId, { is_verified, verifica
     title: is_verified ? 'Recruiter Account Verified' : 'Recruiter Verification Update',
     message: is_verified
       ? 'Your recruiter account has been verified by an administrator.'
-      : `Verification status updated. ${verification_notes || ''}`,
+      : `Verification status updated.${verification_notes ? ` ${verification_notes}` : ''}`,
     link: '/recruiter/company',
   });
 
@@ -191,7 +242,7 @@ async function verifyRecruiter(adminId, recruiterUserId, { is_verified, verifica
     action: is_verified ? 'VERIFY_RECRUITER' : 'UNVERIFY_RECRUITER',
     entityType: 'recruiter',
     entityId: recruiterUserId,
-    details: { is_verified, verification_notes },
+    details: { is_verified, verification_notes: verification_notes || null },
     ipAddress,
   });
 
@@ -221,25 +272,35 @@ async function listCompanies({ status, q = '' }) {
   );
 }
 
-async function verifyCompany(adminId, companyId, { verification_status }, ipAddress) {
+async function verifyCompany(adminId, companyId, { verification_status, verification_notes }, ipAddress) {
   const rows = await db.query('SELECT * FROM companies WHERE id = ? LIMIT 1', [companyId]);
-  if (!rows.length) throw new AppError('Company not found.', 404);
+  if (!rows.length) throw new AppError('Company not found.', 404, null, 'COMPANY_NOT_FOUND');
   const isVerified = verification_status === 'verified' ? 1 : 0;
 
-  await db.query('UPDATE companies SET verification_status = ?, is_verified = ? WHERE id = ?', [
-    verification_status,
-    isVerified,
-    companyId,
-  ]);
+  await db.withTransaction(async (conn) => {
+    await conn.execute(
+      'UPDATE companies SET verification_status = ?, is_verified = ?, verification_notes = ? WHERE id = ?',
+      [verification_status, isVerified, verification_notes || null, companyId]
+    );
+    if (verification_status !== 'verified') {
+      await conn.execute(
+        `UPDATE recruiter_profiles rp
+         JOIN users u ON u.id = rp.user_id
+         SET rp.is_verified = 0
+         WHERE rp.company_id = ?`,
+        [companyId]
+      );
+    }
+  });
 
   if (rows[0].created_by_user_id) {
     await notificationService.createNotification({
       userId: rows[0].created_by_user_id,
       type: 'company_verification',
       title: `Company ${verification_status.toUpperCase()}`,
-      message: `${rows[0].name} verification status is now "${verification_status}".`,
+      message: `${rows[0].name} verification status is now "${verification_status}".${verification_notes ? ` ${verification_notes}` : ''}`,
       link: '/recruiter/company',
-    });
+    }).catch(() => {});
   }
 
   await logAudit({
@@ -247,7 +308,7 @@ async function verifyCompany(adminId, companyId, { verification_status }, ipAddr
     action: 'VERIFY_COMPANY',
     entityType: 'company',
     entityId: companyId,
-    details: { verification_status },
+    details: { verification_status, verification_notes: verification_notes || null },
     ipAddress,
   });
 
@@ -280,7 +341,7 @@ async function listAdminJobs({ status, q = '', page = 1, limit = 15 }) {
   const total = Number(countRows[0]?.total || 0);
 
   const jobs = await db.query(
-    `SELECT j.*, c.name AS company_name, jc.name AS category_name, u.full_name AS recruiter_name,
+    `SELECT j.*, c.name AS company_name, jc.name AS category_name, u.full_name AS recruiter_name, u.status AS recruiter_status,
             (SELECT COUNT(*) FROM applications a WHERE a.job_id = j.id AND a.status != 'withdrawn') AS applications_count
      FROM jobs j
      JOIN companies c ON c.id = j.company_id
@@ -301,18 +362,22 @@ async function listAdminJobs({ status, q = '', page = 1, limit = 15 }) {
 
 async function moderateJob(adminId, jobId, { status, admin_remarks }, ipAddress) {
   const rows = await db.query(
-    `SELECT j.*, rp.user_id AS recruiter_user_id
+    `SELECT j.*, rp.user_id AS recruiter_user_id, u.status AS recruiter_status
      FROM jobs j
      JOIN recruiter_profiles rp ON rp.id = j.recruiter_id
+     JOIN users u ON u.id = rp.user_id
      WHERE j.id = ? LIMIT 1`,
     [jobId]
   );
-  if (!rows.length) throw new AppError('Job not found.', 404);
+  if (!rows.length) throw new AppError('Job not found.', 404, null, 'JOB_NOT_FOUND');
   const job = rows[0];
+  if (status === 'published' && job.recruiter_status === 'suspended') {
+    throw new AppError('Cannot publish a job for a suspended recruiter.', 400, null, 'RECRUITER_SUSPENDED');
+  }
 
   await db.query(
     `UPDATE jobs
-     SET status = ?, admin_remarks = ?, approved_by = ?, approved_at = IF(? = 'published', NOW(), approved_at)
+     SET status = ?, admin_remarks = ?, approved_by = ?, approved_at = CASE WHEN ? = 'published' THEN NOW() ELSE approved_at END
      WHERE id = ?`,
     [status, admin_remarks || null, adminId, status, jobId]
   );
@@ -320,17 +385,17 @@ async function moderateJob(adminId, jobId, { status, admin_remarks }, ipAddress)
   await notificationService.createNotification({
     userId: job.recruiter_user_id,
     type: 'job_moderation',
-    title: `Job ${status === 'published' ? 'Approved' : status.toUpperCase()}`,
+    title: `Job ${status === 'published' ? 'Approved' : status.replace('_', ' ').toUpperCase()}`,
     message: `Your job posting "${job.title}" has been marked as ${status}.${admin_remarks ? ` Remarks: ${admin_remarks}` : ''}`,
     link: '/recruiter/jobs',
-  });
+  }).catch(() => {});
 
   await logAudit({
     userId: adminId,
     action: 'ADMIN_MODERATE_JOB',
     entityType: 'job',
     entityId: jobId,
-    details: { status, admin_remarks },
+    details: { status, admin_remarks: admin_remarks || null },
     ipAddress,
   });
 
@@ -340,7 +405,7 @@ async function moderateJob(adminId, jobId, { status, admin_remarks }, ipAddress)
 
 async function deleteJob(adminId, jobId, ipAddress) {
   const rows = await db.query('SELECT id, title FROM jobs WHERE id = ? LIMIT 1', [jobId]);
-  if (!rows.length) throw new AppError('Job not found.', 404);
+  if (!rows.length) throw new AppError('Job not found.', 404, null, 'JOB_NOT_FOUND');
 
   await db.query('DELETE FROM jobs WHERE id = ?', [jobId]);
   await logAudit({
@@ -405,7 +470,6 @@ async function listApplications({ status = '', q = '', page = 1, limit = 20 }) {
   };
 }
 
-// Categories CRUD
 async function listAllCategories() {
   return db.query(
     `SELECT jc.*, COUNT(j.id) AS jobs_count
@@ -416,7 +480,7 @@ async function listAllCategories() {
 
 async function createCategory(adminId, payload, ipAddress) {
   const existing = await db.query('SELECT id FROM job_categories WHERE LOWER(name) = LOWER(?) LIMIT 1', [payload.name]);
-  if (existing.length) throw new AppError('Category already exists.', 409);
+  if (existing.length) throw new AppError('Category already exists.', 409, null, 'CATEGORY_EXISTS');
 
   const res = await db.query(
     'INSERT INTO job_categories (name, slug, description, icon, is_active) VALUES (?, ?, ?, ?, ?)',
@@ -431,11 +495,10 @@ async function updateCategory(adminId, catId, payload) {
     'UPDATE job_categories SET name = ?, description = ?, icon = ?, is_active = ? WHERE id = ?',
     [payload.name, payload.description || null, payload.icon || 'Briefcase', payload.is_active ? 1 : 0, catId]
   );
-  if (res.affectedRows === 0) throw new AppError('Category not found.', 404);
+  if (res.affectedRows === 0) throw new AppError('Category not found.', 404, null, 'CATEGORY_NOT_FOUND');
   return db.query('SELECT * FROM job_categories WHERE id = ?', [catId]).then((r) => r[0]);
 }
 
-// Skills CRUD
 async function listAllSkills() {
   return db.query(
     `SELECT s.*,
@@ -447,7 +510,7 @@ async function listAllSkills() {
 
 async function createSkill(adminId, payload, ipAddress) {
   const existing = await db.query('SELECT id FROM skills WHERE LOWER(name) = LOWER(?) LIMIT 1', [payload.name]);
-  if (existing.length) throw new AppError('Skill already exists.', 409);
+  if (existing.length) throw new AppError('Skill already exists.', 409, null, 'SKILL_EXISTS');
 
   const res = await db.query(
     'INSERT INTO skills (name, slug, category, is_active) VALUES (?, ?, ?, ?)',
@@ -462,11 +525,10 @@ async function updateSkill(skillId, payload) {
     'UPDATE skills SET name = ?, category = ?, is_active = ? WHERE id = ?',
     [payload.name, payload.category || 'other', payload.is_active ? 1 : 0, skillId]
   );
-  if (res.affectedRows === 0) throw new AppError('Skill not found.', 404);
+  if (res.affectedRows === 0) throw new AppError('Skill not found.', 404, null, 'SKILL_NOT_FOUND');
   return db.query('SELECT * FROM skills WHERE id = ?', [skillId]).then((r) => r[0]);
 }
 
-// Reports
 async function listReports(status = '') {
   const where = status ? 'WHERE r.status = ?' : '';
   const params = status ? [status] : [];
@@ -486,7 +548,7 @@ async function updateReport(adminId, reportId, { status, resolution_notes }, ipA
     'UPDATE reports SET status = ?, resolution_notes = ?, reviewed_by = ? WHERE id = ?',
     [status, resolution_notes || null, adminId, reportId]
   );
-  if (res.affectedRows === 0) throw new AppError('Report not found.', 404);
+  if (res.affectedRows === 0) throw new AppError('Report not found.', 404, null, 'REPORT_NOT_FOUND');
   await logAudit({
     userId: adminId,
     action: 'UPDATE_REPORT',
@@ -498,7 +560,6 @@ async function updateReport(adminId, reportId, { status, resolution_notes }, ipA
   return db.query('SELECT * FROM reports WHERE id = ?', [reportId]).then((r) => r[0]);
 }
 
-// Audit logs & settings
 async function listAuditLogs(limit = 100) {
   return db.query(
     `SELECT al.*, u.full_name AS actor_name, u.email AS actor_email, u.role AS actor_role
@@ -514,8 +575,19 @@ async function getSettings() {
   return db.query('SELECT * FROM system_settings ORDER BY setting_key ASC');
 }
 
+const ALLOWED_SETTINGS = new Set(['site_name', 'support_email', 'max_applications_per_student', 'auto_close_expired_jobs']);
+
 async function updateSettings(adminId, settingsMap, ipAddress) {
-  for (const [key, value] of Object.entries(settingsMap)) {
+  const entries = Object.entries(settingsMap || {}).filter(([k]) => ALLOWED_SETTINGS.has(k));
+  if (!entries.length) throw new AppError('No valid settings provided.', 422, null, 'SETTINGS_INVALID');
+  for (const [key, value] of entries) {
+    if (key === 'max_applications_per_student') {
+      const n = Number(value);
+      if (!Number.isInteger(n) || n < 1 || n > 200) throw new AppError('max_applications_per_student must be between 1 and 200.', 422);
+    }
+    if (key === 'auto_close_expired_jobs' && !['0', '1', 'true', 'false'].includes(String(value))) {
+      throw new AppError('auto_close_expired_jobs must be boolean.', 422);
+    }
     await db.query(
       `INSERT INTO system_settings (setting_key, setting_value, updated_by)
        VALUES (?, ?, ?)
@@ -527,7 +599,7 @@ async function updateSettings(adminId, settingsMap, ipAddress) {
     userId: adminId,
     action: 'UPDATE_SYSTEM_SETTINGS',
     entityType: 'system_settings',
-    details: settingsMap,
+    details: Object.fromEntries(entries),
     ipAddress,
   });
   return getSettings();

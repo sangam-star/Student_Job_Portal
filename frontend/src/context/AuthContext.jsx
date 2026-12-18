@@ -14,8 +14,6 @@ export function AuthProvider({ children }) {
       return res.data.data.user;
     } catch (_) {
       setUser(null);
-      sessionStorage.removeItem('ssjp_token');
-      sessionStorage.removeItem('ssjp_csrf');
       return null;
     } finally {
       setLoading(false);
@@ -26,20 +24,22 @@ export function AuthProvider({ children }) {
     fetchMe();
   }, [fetchMe]);
 
+  useEffect(() => {
+    const clearSession = () => setUser(null);
+    window.addEventListener('auth:session-ended', clearSession);
+    return () => window.removeEventListener('auth:session-ended', clearSession);
+  }, []);
+
   const login = async (credentials) => {
     const res = await api.post('/auth/login', credentials);
-    const { user: loggedInUser, token, csrfToken } = res.data.data;
-    if (token) sessionStorage.setItem('ssjp_token', token);
-    if (csrfToken) sessionStorage.setItem('ssjp_csrf', csrfToken);
+    const { user: loggedInUser } = res.data.data;
     setUser(loggedInUser);
     return loggedInUser;
   };
 
   const register = async (payload) => {
     const res = await api.post('/auth/register', payload);
-    const { user: createdUser, token, csrfToken } = res.data.data;
-    if (token) sessionStorage.setItem('ssjp_token', token);
-    if (csrfToken) sessionStorage.setItem('ssjp_csrf', csrfToken);
+    const { user: createdUser } = res.data.data;
     setUser(createdUser);
     return createdUser;
   };
@@ -48,8 +48,6 @@ export function AuthProvider({ children }) {
     try {
       await api.post('/auth/logout');
     } finally {
-      sessionStorage.removeItem('ssjp_token');
-      sessionStorage.removeItem('ssjp_csrf');
       setUser(null);
     }
   };

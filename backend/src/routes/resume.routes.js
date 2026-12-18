@@ -3,6 +3,7 @@ const fs = require('fs');
 const express = require('express');
 const db = require('../config/db');
 const { authenticate } = require('../middleware/auth');
+const validate = require('../middleware/validate');
 const { AppError } = require('../utils/apiResponse');
 const { RESUMES_DIR } = require('../middleware/upload');
 
@@ -15,7 +16,7 @@ const router = express.Router();
  * 2) A recruiter whose job the student applied to (using this resume or any application)
  * 3) An administrator
  */
-router.get('/:id/download', authenticate, async (req, res, next) => {
+router.get('/:id/download', authenticate, validate(validate.idParamSchema, 'params'), async (req, res, next) => {
   try {
     const resumeId = Number(req.params.id);
     const rows = await db.query(

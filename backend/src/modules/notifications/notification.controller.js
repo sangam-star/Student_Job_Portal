@@ -5,7 +5,7 @@ async function listNotifications(req, res, next) {
   try {
     const limit = Math.min(Number(req.query.limit || 30), 100);
     const offset = Math.max(Number(req.query.offset || 0), 0);
-    const unreadOnly = req.query.unreadOnly === 'true';
+    const unreadOnly = req.query.unreadOnly === true || req.query.unreadOnly === 'true';
     const data = await notificationService.getUserNotifications(req.user.id, { limit, offset, unreadOnly });
     return sendSuccess(res, {
       message: 'Notifications retrieved successfully',

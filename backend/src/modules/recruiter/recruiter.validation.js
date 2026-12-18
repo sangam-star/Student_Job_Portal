@@ -43,7 +43,7 @@ const updateApplicationStatusSchema = Joi.object({
 
 const scheduleInterviewSchema = Joi.object({
   interview_type: Joi.string().valid('online', 'in_person', 'phone').required(),
-  scheduled_at: Joi.date().iso().required(),
+  scheduled_at: Joi.date().iso().greater('now').required(),
   duration_minutes: Joi.number().integer().min(10).max(240).default(30),
   meeting_link_or_location: Joi.string().trim().min(3).max(255).required(),
   instructions: Joi.string().trim().max(2000).optional().allow('', null),

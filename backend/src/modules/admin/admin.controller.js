@@ -21,7 +21,7 @@ async function listUsers(req, res, next) {
 
 async function updateUserStatus(req, res, next) {
   try {
-    const data = await adminService.updateUserStatus(req.user.id, Number(req.params.id), req.body.status, req.ip);
+    const data = await adminService.updateUserStatus(req.user.id, Number(req.params.id), req.body.status, req.ip, req.body.reason);
     return sendSuccess(res, { message: 'User status updated', data });
   } catch (err) {
     next(err);

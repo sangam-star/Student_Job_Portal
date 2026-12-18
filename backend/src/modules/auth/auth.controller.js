@@ -1,34 +1,19 @@
-const crypto = require('crypto');
-const env = require('../../config/env');
+﻿const crypto = require('crypto');
 const authService = require('./auth.service');
 const { sendSuccess } = require('../../utils/apiResponse');
 
 function setAuthCookies(res, token) {
-  const isProd = env.nodeEnv === 'production';
   const csrfToken = crypto.randomBytes(24).toString('hex');
-
-  res.cookie(env.jwt.cookieName, token, {
-    httpOnly: true,
-    sameSite: 'lax',
-    secure: isProd,
-    maxAge: 7 * 24 * 60 * 60 * 1000,
-    path: '/',
-  });
-
-  res.cookie('ssjp_csrf', csrfToken, {
-    httpOnly: false,
-    sameSite: 'lax',
-    secure: isProd,
-    maxAge: 7 * 24 * 60 * 60 * 1000,
-    path: '/',
-  });
-
+  res.cookie(require('../../config/env').jwt.cookieName, token, authService.cookieOptions());
+  res.cookie('ssjp_csrf', csrfToken, authService.csrfCookieOptions());
   return csrfToken;
 }
 
 function clearAuthCookies(res) {
-  res.clearCookie(env.jwt.cookieName, { path: '/' });
-  res.clearCookie('ssjp_csrf', { path: '/' });
+  const env = require('../../config/env');
+  const isProd = env.nodeEnv === 'production';
+  res.clearCookie(env.jwt.cookieName, { path: '/', sameSite: 'lax', secure: isProd, httpOnly: true });
+  res.clearCookie('ssjp_csrf', { path: '/', sameSite: 'lax', secure: isProd });
 }
 
 async function register(req, res, next) {
@@ -37,7 +22,7 @@ async function register(req, res, next) {
     const csrfToken = setAuthCookies(res, token);
     return sendSuccess(res, {
       statusCode: 201,
-      message: 'Account created successfully',
+      message: 'Account created successfully.',
       data: { user, token, csrfToken },
     });
   } catch (err) {
@@ -50,7 +35,7 @@ async function login(req, res, next) {
     const { user, token } = await authService.loginUser(req.body, req.ip);
     const csrfToken = setAuthCookies(res, token);
     return sendSuccess(res, {
-      message: 'Signed in successfully',
+      message: 'Signed in successfully.',
       data: { user, token, csrfToken },
     });
   } catch (err) {
@@ -58,18 +43,23 @@ async function login(req, res, next) {
   }
 }
 
-async function logout(req, res) {
-  clearAuthCookies(res);
-  return sendSuccess(res, { message: 'Signed out successfully' });
+async function logout(req, res, next) {
+  try {
+    if (req.user?.id) {
+      await authService.logoutUser(req.user.id, req.ip);
+    }
+    clearAuthCookies(res);
+    return sendSuccess(res, { message: 'Signed out successfully.' });
+  } catch (err) {
+    clearAuthCookies(res);
+    next(err);
+  }
 }
 
 async function me(req, res, next) {
   try {
     const user = await authService.getUserContext(req.user.id);
-    return sendSuccess(res, {
-      message: 'Authenticated user retrieved',
-      data: { user },
-    });
+    return sendSuccess(res, { message: 'Authenticated user retrieved.', data: { user } });
   } catch (err) {
     next(err);
   }
@@ -77,10 +67,10 @@ async function me(req, res, next) {
 
 async function forgotPassword(req, res, next) {
   try {
-    const result = await authService.forgotPassword(req.body.email);
+    await authService.forgotPassword(req.body.email, req.ip);
     return sendSuccess(res, {
       message: 'If an account exists with that email, password reset instructions have been sent.',
-      data: result,
+      data: { sent: true },
     });
   } catch (err) {
     next(err);
@@ -89,8 +79,9 @@ async function forgotPassword(req, res, next) {
 
 async function resetPassword(req, res, next) {
   try {
-    await authService.resetPassword(req.body);
-    return sendSuccess(res, { message: 'Password reset successfully. You can now sign in.' });
+    await authService.resetPassword(req.body, req.ip);
+    clearAuthCookies(res);
+    return sendSuccess(res, { message: 'Password reset successfully. Please sign in.' });
   } catch (err) {
     next(err);
   }
@@ -98,8 +89,9 @@ async function resetPassword(req, res, next) {
 
 async function changePassword(req, res, next) {
   try {
-    await authService.changePassword(req.user.id, req.body);
-    return sendSuccess(res, { message: 'Password updated successfully.' });
+    const { user, token } = await authService.changePassword(req.user.id, req.body, req.ip);
+    const csrfToken = setAuthCookies(res, token);
+    return sendSuccess(res, { message: 'Password updated successfully.', data: { user, token, csrfToken } });
   } catch (err) {
     next(err);
   }

@@ -8,6 +8,7 @@
     "dev": "node --watch src/server.js",
     "db:init": "node database/initDb.js",
     "db:seed": "node database/seed.js",
+    "db:migrate": "node database/runMigration.js",
     "test": "jest --runInBand"
   },
   "keywords": [
