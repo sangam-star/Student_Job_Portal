@@ -1,0 +1,33 @@
+{
+  "name": "smart-student-job-portal-backend",
+  "version": "1.0.0",
+  "description": "Backend REST API and Recommendation/Ranking Algorithms for Smart Student Job Portal",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "db:init": "node database/initDb.js",
+    "db:seed": "node database/seed.js",
+    "test": "jest --runInBand"
+  },
+  "keywords": ["job-portal", "tfidf", "cosine-similarity", "applicant-ranking", "express", "mysql"],
+  "license": "MIT",
+  "dependencies": {
+    "bcrypt": "^5.1.1",
+    "cookie-parser": "^1.4.7",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "express-rate-limit": "^7.5.0",
+    "helmet": "^8.0.0",
+    "joi": "^17.13.3",
+    "jsonwebtoken": "^9.0.2",
+    "multer": "^1.4.5-lts.1",
+    "mysql2": "^3.12.0",
+    "nodemailer": "^6.10.0"
+  },
+  "devDependencies": {
+    "jest": "^29.7.0",
+    "supertest": "^7.0.0"
+  }
+}
